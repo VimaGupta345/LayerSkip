@@ -188,9 +188,12 @@ def forward(
         past_key_values_length,
     )
 
+    # Compute position embeddings for torch 2.5.1+ compatibility
+    position_embeddings = model.model.rotary_emb(inputs_embeds, position_ids)
+
     hidden_states = inputs_embeds
     for decoder_layer in model.model.layers:
-        hidden_states, past_key_values = decoder_layer(
+        layer_outputs = decoder_layer(
             hidden_states,
             attention_mask=attention_mask,
             position_ids=position_ids,
@@ -198,7 +201,11 @@ def forward(
             output_attentions=False,
             use_cache=True,
             padding_mask=None,
+            position_embeddings=position_embeddings,
         )
+        # With DynamicCache, cache is updated in-place and returned
+        hidden_states = layer_outputs[0]
+        # past_key_values is already updated in-place
 
     past_key_values = past_key_values.to_legacy_cache()
     hidden_states = model.model.norm(hidden_states)
@@ -248,9 +255,12 @@ def forward_early(
         past_key_values_length,
     )
 
+    # Compute position embeddings for torch 2.5.1+ compatibility
+    position_embeddings = model.model.rotary_emb(inputs_embeds, position_ids)
+
     hidden_states = inputs_embeds
     for decoder_layer in model.model.layers[:exit_layer]:
-        hidden_states, past_key_values = decoder_layer(
+        layer_outputs = decoder_layer(
             hidden_states,
             attention_mask=attention_mask,
             position_ids=position_ids,
@@ -258,7 +268,11 @@ def forward_early(
             output_attentions=False,
             use_cache=True,
             padding_mask=None,
+            position_embeddings=position_embeddings,
         )
+        # With DynamicCache, cache is updated in-place and returned
+        hidden_states = layer_outputs[0]
+        # past_key_values is already updated in-place
 
     past_key_values = past_key_values.to_legacy_cache()
 
@@ -336,6 +350,10 @@ def forward_remainder(
         full_past_key_values_length,  # we have no past for the full model
     )
 
+    # Compute position embeddings for torch 2.5.1+ compatibility
+    # Need both early and full position embeddings
+    full_position_embeddings = model.model.rotary_emb(inputs_embeds, position_ids)
+
     next_decoder_cache = []
     hidden_states = inputs_embeds
     # TODO simplify
@@ -351,7 +369,9 @@ def forward_remainder(
             # early hidden states: B x num_gen x C
             early_hidden_states = hidden_states[:, -num_tokens_to_generate:]
             early_position_ids = position_ids[:, -num_tokens_to_generate:]
-            hidden_states, past_key_values = decoder_layer(
+            # Compute position embeddings for early exit
+            early_position_embeddings = model.model.rotary_emb(early_hidden_states, early_position_ids)
+            layer_outputs = decoder_layer(
                 early_hidden_states,
                 attention_mask=early_attention_mask,
                 position_ids=early_position_ids,
@@ -359,7 +379,11 @@ def forward_remainder(
                 output_attentions=False,
                 use_cache=True,
                 padding_mask=None,
+                position_embeddings=early_position_embeddings,
             )
+            # With DynamicCache, cache is updated in-place and returned
+            hidden_states = layer_outputs[0]
+            # past_key_values is already updated in-place
         else:
             if full_hidden_states is None and exit_query_cache is not None:
                 # first time seeing the full hidden states, we need to rely on the
@@ -372,7 +396,7 @@ def forward_remainder(
             else:
                 # we already have seen the fully hidden states we can re-use them now
                 full_hidden_states = hidden_states
-            hidden_states, past_key_values = decoder_layer(
+            layer_outputs = decoder_layer(
                 full_hidden_states,
                 attention_mask=full_attention_mask,
                 position_ids=position_ids,
@@ -380,7 +404,11 @@ def forward_remainder(
                 output_attentions=False,
                 use_cache=True,
                 padding_mask=None,
+                position_embeddings=full_position_embeddings,
             )
+            # With DynamicCache, cache is updated in-place and returned
+            hidden_states = layer_outputs[0]
+            # past_key_values is already updated in-place
 
     past_key_values = past_key_values.to_legacy_cache()
     hidden_states = model.model.norm(hidden_states)

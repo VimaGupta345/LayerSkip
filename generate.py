@@ -56,10 +56,12 @@ def load_model_and_tokenizer(args: Arguments, device: str = "auto"):
 
     # initialize model
     tokenizer = transformers.AutoTokenizer.from_pretrained(local_model_path)
+    # Use specific device instead of "auto" to avoid triggering tensor parallel
+    # with torch.distributed initialized. Since we only run on rank 0, use cuda:0
     model = transformers.AutoModelForCausalLM.from_pretrained(
         local_model_path,
         use_safetensors=True,
-        device_map="auto",
+        device_map={"": 0},  # Load entire model on first visible GPU
         torch_dtype=torch.float16,
     )
     model.eval()
